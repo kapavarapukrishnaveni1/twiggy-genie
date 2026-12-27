@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Twiggy Genie — AI Food Ordering</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body { background: #0f172a; color: #f8fafc; height: 100vh; display: flex; flex-direction: column; }
+    header { padding: 14px 20px; background: #1e293b; border-bottom: 1px solid #334155; display: flex; justify-content: space-between; align-items: center; }
+    header h1 { font-size: 18px; color: #fb923c; }
+    .profile-bar { display: flex; gap: 8px; align-items: center; font-size: 12px; }
+    .profile-bar select, .profile-bar input, .profile-bar button {
+      background: #0f172a; color: #f8fafc; border: 1px solid #475569; padding: 6px 8px; border-radius: 6px; font-size: 12px;
+    }
+    .profile-bar button { background: #ea580c; border: none; cursor: pointer; font-weight: 600; }
+    main { flex: 1; display: grid; grid-template-columns: 1fr 340px; overflow: hidden; }
+    .chat-col { display: flex; flex-direction: column; border-right: 1px solid #334155; height: 100%; overflow: hidden; }
+    #messages { flex: 1; padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+    .msg { max-width: 82%; padding: 10px 14px; border-radius: 12px; line-height: 1.45; font-size: 14px; white-space: pre-wrap; }
+    .msg.user { align-self: flex-end; background: #ea580c; color: #fff; }
+    .msg.bot { align-self: flex-start; background: #1e293b; border: 1px solid #334155; }
+    .trace { font-size: 11px; color: #94a3b8; background: #0f172a; border: 1px solid #334155; border-radius: 8px; padding: 6px 10px; margin-top: 6px; }
+    .input-row { display: flex; gap: 8px; padding: 12px; background: #1e293b; border-top: 1px solid #334155; }
+    .input-row input { flex: 1; background: #0f172a; color: #fff; border: 1px solid #475569; border-radius: 8px; padding: 10px 12px; font-size: 14px; }
+    .input-row button { background: #ea580c; color: #fff; border: none; border-radius: 8px; padding: 0 18px; font-weight: 600; cursor: pointer; }
+    .cart-col { padding: 16px; overflow-y: auto; background: #111827; }
+    .cart-col h2 { font-size: 15px; margin-bottom: 12px; color: #fb923c; }
+    .cart-item { background: #1e293b; padding: 10px; border-radius: 8px; margin-bottom: 8px; font-size: 13px; display: flex; justify-content: space-between; }
+    .cart-total { border-top: 1px solid #334155; margin-top: 12px; padding-top: 12px; font-weight: 700; display: flex; justify-content: space-between; }
+    .badge { font-size: 11px; background: #334155; padding: 2px 6px; border-radius: 4px; color: #cbd5e1; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Genie · Twiggy AI</h1>
+    <div class="profile-bar">
+      <select id="city">
+        <option>Bengaluru</option><option>Mumbai</option><option>Delhi</option>
+        <option>Hyderabad</option><option>Chennai</option><option>Pune</option>
+      </select>
+      <select id="diet">
+        <option value="veg">Veg</option><option value="jain">Jain</option>
+        <option value="eggetarian">Eggetarian</option><option value="nonveg">Non-Veg</option>
+      </select>
+      <input id="allergens" placeholder="Allergens (e.g. peanuts)" value="peanuts" style="width:150px" />
+      <button onclick="startSession()">Start / Reset</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="chat-col">
+      <div id="messages">
+        <div class="msg bot">Hi! I'm Twiggy Genie. Pick your diet/city above and ask me to order — e.g., <i>"Order something spicy under ₹300, no peanuts"</i>.</div>
+      </div>
+      <div class="input-row">
+        <input id="chatInput" placeholder="Ask Genie to find food, add to cart, preview or place order..." onkeydown="if(event.key==='Enter') sendMessage()" />
+        <button onclick="sendMessage()">Send</button>
+      </div>
+    </section>
+
+    <aside class="cart-col">
+      <h2>Live Cart</h2>
+      <div id="cartItems"><span class="badge">Cart is empty</span></div>
+      <div class="cart-total">
+        <span>Total</span>
+        <span id="cartTotal">₹0</span>
+      </div>
+    </aside>
+  </main>
+
+  <script>
+    let token = null;
+    let history = [];
+
+    async function startSession() {
+      const city = document.getElementById("city").value;
+      const diet = document.getElementById("diet").value;
+      const allergensRaw = document.getElementById("allergens").value;
+      const allergens = allergensRaw.split(",").map(s => s.trim()).filter(Boolean);
+      const res = await fetch("/api/eval/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ city, diet, allergens, budget: 500 })
+      });
+      const data = await res.json();
+      token = data.token;
+      history = [];
+      document.getElementById("messages").innerHTML = "";
+      addMsg("bot", `New session started for ${city} (${diet}, avoid: ${allergens.join(", ") || "none"}). What would you like to eat?`);
+      refreshCart();
+    }
+
+    function addMsg(role, text, toolCalls = []) {
+      const div = document.createElement("div");
+      div.className = `msg ${role}`;
+      div.textContent = text;
+      if (toolCalls && toolCalls.length) {
+        const t = document.createElement("div");
+        t.className = "trace";
+        t.textContent = "Tools called: " + toolCalls.map(c => c.name).join(" → ");
+        div.appendChild(t);
+      }
+      const box = document.getElementById("messages");
+      box.appendChild(div);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    async function refreshCart() {
+      if (!token) return;
+      const res = await fetch("/mcp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Authorization": `Bearer ${token}` },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "view_cart", arguments: {} } })
+      });
+      const data = await res.json();
+      const cart = JSON.parse(data.result.content[0].text);
+      const el = document.getElementById("cartItems");
+      if (!cart.items || !cart.items.length) {
+        el.innerHTML = `<span class="badge">Cart is empty</span>`;
+        document.getElementById("cartTotal").textContent = "₹0";
+        return;
+      }
+      el.innerHTML = cart.items.map(i =>
+        `<div class="cart-item"><div><b>${i.name}</b><br><span class="badge">x${i.quantity} · ${i.restaurant_name}</span></div><div>₹${i.subtotal}</div></div>`
+      ).join("");
+      document.getElementById("cartTotal").textContent = `₹${cart.total_amount}`;
+    }
+
+    async function sendMessage() {
+      const input = document.getElementById("chatInput");
+      const msg = input.value.trim();
+      if (!msg) return;
+      if (!token) await startSession();
+      input.value = "";
+      addMsg("user", msg);
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Authorization": `Bearer ${token}` },
+        body: JSON.stringify({ message: msg, history })
+      });
+      const data = await res.json();
+      history = data.history || history;
+      addMsg("bot", data.reply || "No response", data.tool_calls || []);
+      refreshCart();
+    }
+
+    startSession();
+  </script>
+</body>
+</html>
